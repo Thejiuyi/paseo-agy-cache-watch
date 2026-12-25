@@ -7,6 +7,27 @@ export const RECENT_TURNS_LIMIT = 8;
 export const TTL_WARNING_RATIO = 0.3;
 export const TTL_WARNING_MIN_MS = 120_000;
 
+export type SupportedLocale = "en" | "zh-CN";
+
+export function resolveLocale(locale?: string | null): SupportedLocale {
+  return (locale ?? "").toLowerCase().startsWith("zh") ? "zh-CN" : "en";
+}
+
+export type CacheMessageCode =
+  | "no_session"
+  | "invalid_session_id"
+  | "not_found"
+  | "empty"
+  | "missing_steps_table"
+  | "sqlite_unavailable"
+  | "sqlite_unavailable_stale"
+  | "busy"
+  | "busy_stale"
+  | "read_error"
+  | "read_error_stale";
+
+export type TtlInputErrorCode = "empty" | "invalid_format" | "out_of_range";
+
 export type TimestampSource = "db" | "mtime";
 export type InvalidationCode =
   | "cold_start"
@@ -65,6 +86,7 @@ export interface CacheSnapshot {
   lastCallTimestampMs: number | null;
   lastCallTimestampSource: TimestampSource | null;
   stale: boolean;
+  messageCode: CacheMessageCode | null;
   message: string | null;
   checkedAtMs: number;
 }
@@ -527,41 +549,56 @@ export function formatPillLabel(params: {
   hitRate: number | null;
   ttl: TtlEstimate;
   compact: boolean;
+  locale?: string;
 }): string {
-  const { status, hitRate, ttl, compact } = params;
+  const { status, hitRate, ttl, compact, locale } = params;
+  const isZh = resolveLocale(locale) === "zh-CN";
 
   if (hitRate === null || !Number.isFinite(hitRate)) {
     if (status === "busy" || status === "error") {
-      return compact ? "暂不可读" : "缓存 暂不可读";
+      if (isZh) return compact ? "暂不可读" : "缓存 暂不可读";
+      return compact ? "N/A" : "Cache N/A";
     }
-    return compact ? "--" : "缓存 --";
+    if (isZh) return compact ? "--" : "缓存 --";
+    return compact ? "--" : "Cache --";
   }
 
   const pct = `${Math.round(Math.max(0, Math.min(1, hitRate)) * 100)}%`;
 
   if (ttl.state === "expired") {
     const overdue = formatOverdueShort(ttl.overdueMs, compact);
-    return compact ? `${pct} · 超时${overdue}` : `缓存 ${pct} · 超时 ${overdue}`;
+    if (isZh) {
+      return compact ? `${pct} · 超时${overdue}` : `缓存 ${pct} · 超时 ${overdue}`;
+    }
+    return compact ? `${pct} · +${overdue}` : `Cache ${pct} · ${overdue} over`;
   }
 
   if (ttl.state === "warm" || ttl.state === "warning") {
     const rem = formatRemainingShort(ttl.remainingMs ?? 0, compact);
-    return compact ? `${pct} · ${rem}` : `缓存 ${pct} · ${rem}`;
+    if (isZh) {
+      return compact ? `${pct} · ${rem}` : `缓存 ${pct} · ${rem}`;
+    }
+    return compact ? `${pct} · ${rem}` : `Cache ${pct} · ${rem}`;
   }
 
-  return compact ? pct : `缓存 ${pct}`;
+  if (isZh) return compact ? pct : `缓存 ${pct}`;
+  return compact ? pct : `Cache ${pct}`;
 }
 
-export function formatInvalidationLabel(code: InvalidationCode | null): string | null {
+export function formatInvalidationLabel(
+  code: InvalidationCode | null,
+  locale?: string,
+): string | null {
+  const isZh = resolveLocale(locale) === "zh-CN";
   switch (code) {
     case "cold_start":
-      return "首轮冷启";
+      return isZh ? "首轮冷启" : "Cold start";
     case "ttl_expired":
-      return "推断 · 疑似超时冷启";
+      return isZh ? "推断 · 疑似超时冷启" : "Inferred · Likely TTL expired";
     case "compaction_reset":
-      return "推断 · 疑似压缩重置";
+      return isZh ? "推断 · 疑似压缩重置" : "Inferred · Likely compacted";
     case "prefix_changed":
-      return "推断 · 前缀变更/重算";
+      return isZh ? "推断 · 前缀变更/重算" : "Inferred · Prefix changed";
     default:
       return null;
   }
@@ -569,18 +606,27 @@ export function formatInvalidationLabel(code: InvalidationCode | null): string |
 
 export function parseTtlMinutesInput(
   raw: string,
-): { minutes: number } | { error: string } {
+): { minutes: number } | { errorCode: TtlInputErrorCode; error: string } {
   const cleaned = raw.trim().replace(/\s+/g, "");
   if (!cleaned) {
-    return { error: "请输入参考窗口分钟数" };
+    return {
+      errorCode: "empty",
+      error: "Enter reference window minutes",
+    };
   }
   const match = /^(\d+)(?:m|min|分钟)?$/i.exec(cleaned);
   if (!match) {
-    return { error: "请输入整数分钟数（如 15 或 15m）" };
+    return {
+      errorCode: "invalid_format",
+      error: "Enter a whole number of minutes (e.g. 15 or 15m)",
+    };
   }
   const minutes = Number(match[1]);
   if (!Number.isInteger(minutes) || minutes < MIN_TTL_MINUTES || minutes > MAX_TTL_MINUTES) {
-    return { error: `范围需在 ${MIN_TTL_MINUTES}–${MAX_TTL_MINUTES} 分钟之间` };
+    return {
+      errorCode: "out_of_range",
+      error: `Must be between ${MIN_TTL_MINUTES} and ${MAX_TTL_MINUTES} minutes`,
+    };
   }
   return { minutes };
 }

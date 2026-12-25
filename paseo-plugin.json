@@ -2,10 +2,17 @@
   "id": "paseo-agy-cache-watch",
   "name": "AGY Cache Watch",
   "description": "Displays Antigravity context cache hit rate, idle duration, and estimated TTL countdown in Paseo.",
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/screenshot-en.png"
+  ],
   "translations": {
     "zh-CN": {
       "name": "AGY 缓存监控",
-      "description": "在 Paseo 中实时显示 Antigravity 会话的上下文缓存命中率、闲置时长与估算 TTL 倒计时。"
+      "description": "在 Paseo 中实时显示 Antigravity 会话的上下文缓存命中率、闲置时长与估算 TTL 倒计时。",
+      "media": [
+        "assets/screenshot-zh-CN.png"
+      ]
     }
   },
   "requirements": {

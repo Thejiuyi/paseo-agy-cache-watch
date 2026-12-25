@@ -53,7 +53,8 @@ export default function contribute(server: PluginServerContext) {
         lastCallTimestampMs: null,
         lastCallTimestampSource: null,
         stale: false,
-        message: "当前会话尚未绑定 Antigravity 会话 ID",
+        messageCode: "no_session" as const,
+        message: "This session is not linked to an Antigravity session ID yet.",
         checkedAtMs: Date.now(),
       };
     }

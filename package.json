@@ -1,9 +1,22 @@
 {
   "name": "paseo-agy-cache-watch",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "private": true,
   "description": "Read-only Antigravity context cache hit rate, idle duration, and estimated TTL countdown monitor for Paseo.",
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "OVERVIEW.zh-CN.md",
+    "README.md",
+    "LICENSE",
+    "index.client.tsx",
+    "index.server.ts",
+    "client/",
+    "server/",
+    "shared/",
+    "assets/"
+  ],
   "license": "MIT",
   "author": "Thejiuyi",
   "keywords": [

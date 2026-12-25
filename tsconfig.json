@@ -19,6 +19,7 @@
     "index.server.ts",
     "client/**/*.ts",
     "client/**/*.tsx",
+    "client/**/*.json",
     "server/**/*.ts",
     "shared/**/*.ts"
   ]

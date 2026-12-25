@@ -15,6 +15,20 @@ export const invalidationCodeSchema = z.enum([
   "prefix_changed",
 ]);
 
+export const cacheMessageCodeSchema = z.enum([
+  "no_session",
+  "invalid_session_id",
+  "not_found",
+  "empty",
+  "missing_steps_table",
+  "sqlite_unavailable",
+  "sqlite_unavailable_stale",
+  "busy",
+  "busy_stale",
+  "read_error",
+  "read_error_stale",
+]);
+
 export const cacheSnapshotStatusSchema = z.enum([
   "ready",
   "no_session",
@@ -57,6 +71,7 @@ export const cacheSnapshotSchema = z.object({
   lastCallTimestampMs: z.number().nullable(),
   lastCallTimestampSource: timestampSourceSchema.nullable(),
   stale: z.boolean(),
+  messageCode: cacheMessageCodeSchema.nullable(),
   message: z.string().nullable(),
   checkedAtMs: z.number(),
 });

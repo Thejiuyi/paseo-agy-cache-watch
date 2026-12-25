@@ -233,47 +233,182 @@ describe("metrics: TTL tri-state & pill formatting", () => {
     assert.equal(unknown.state, "unknown");
   });
 
-  it("formats standard, compact, overdue, and empty pill labels", () => {
+  it("formats standard, compact, overdue, and empty pill labels in en and zh-CN", () => {
     const base = 1_700_000_000_000;
     const warm12 = metrics.computeTtlEstimate(base, base + (2 * 60 + 20) * 1000, 15);
     assert.equal(
-      metrics.formatPillLabel({ status: "ready", hitRate: 0.952, ttl: warm12, compact: false }),
+      metrics.formatPillLabel({
+        status: "ready",
+        hitRate: 0.952,
+        ttl: warm12,
+        compact: false,
+        locale: "zh-CN",
+      }),
       "缓存 95% · ~12m",
     );
     assert.equal(
-      metrics.formatPillLabel({ status: "ready", hitRate: 0.952, ttl: warm12, compact: true }),
+      metrics.formatPillLabel({
+        status: "ready",
+        hitRate: 0.952,
+        ttl: warm12,
+        compact: true,
+        locale: "zh-CN",
+      }),
+      "95% · ~12m40s",
+    );
+    assert.equal(
+      metrics.formatPillLabel({
+        status: "ready",
+        hitRate: 0.952,
+        ttl: warm12,
+        compact: false,
+        locale: "en",
+      }),
+      "Cache 95% · ~12m",
+    );
+    assert.equal(
+      metrics.formatPillLabel({
+        status: "ready",
+        hitRate: 0.952,
+        ttl: warm12,
+        compact: true,
+        locale: "en",
+      }),
       "95% · ~12m40s",
     );
 
     const expired3 = metrics.computeTtlEstimate(base, base + 18 * 60_000, 15);
     assert.equal(
-      metrics.formatPillLabel({ status: "ready", hitRate: 0.952, ttl: expired3, compact: false }),
+      metrics.formatPillLabel({
+        status: "ready",
+        hitRate: 0.952,
+        ttl: expired3,
+        compact: false,
+        locale: "zh-CN",
+      }),
       "缓存 95% · 超时 3m",
     );
     assert.equal(
-      metrics.formatPillLabel({ status: "ready", hitRate: 0.952, ttl: expired3, compact: true }),
+      metrics.formatPillLabel({
+        status: "ready",
+        hitRate: 0.952,
+        ttl: expired3,
+        compact: true,
+        locale: "zh-CN",
+      }),
       "95% · 超时3m",
+    );
+    assert.equal(
+      metrics.formatPillLabel({
+        status: "ready",
+        hitRate: 0.952,
+        ttl: expired3,
+        compact: false,
+        locale: "en",
+      }),
+      "Cache 95% · 3m over",
+    );
+    assert.equal(
+      metrics.formatPillLabel({
+        status: "ready",
+        hitRate: 0.952,
+        ttl: expired3,
+        compact: true,
+        locale: "en",
+      }),
+      "95% · +3m",
     );
 
     const unknown = metrics.computeTtlEstimate(null, base, 15);
     assert.equal(
-      metrics.formatPillLabel({ status: "not_found", hitRate: null, ttl: unknown, compact: false }),
+      metrics.formatPillLabel({
+        status: "not_found",
+        hitRate: null,
+        ttl: unknown,
+        compact: false,
+        locale: "zh-CN",
+      }),
       "缓存 --",
     );
     assert.equal(
-      metrics.formatPillLabel({ status: "no_session", hitRate: null, ttl: unknown, compact: true }),
+      metrics.formatPillLabel({
+        status: "not_found",
+        hitRate: null,
+        ttl: unknown,
+        compact: false,
+        locale: "en",
+      }),
+      "Cache --",
+    );
+    assert.equal(
+      metrics.formatPillLabel({
+        status: "busy",
+        hitRate: null,
+        ttl: unknown,
+        compact: false,
+        locale: "en",
+      }),
+      "Cache N/A",
+    );
+    assert.equal(
+      metrics.formatPillLabel({
+        status: "busy",
+        hitRate: null,
+        ttl: unknown,
+        compact: true,
+        locale: "en",
+      }),
+      "N/A",
+    );
+    assert.equal(
+      metrics.formatPillLabel({
+        status: "busy",
+        hitRate: null,
+        ttl: unknown,
+        compact: false,
+        locale: "zh-CN",
+      }),
+      "缓存 暂不可读",
+    );
+    assert.equal(
+      metrics.formatPillLabel({
+        status: "no_session",
+        hitRate: null,
+        ttl: unknown,
+        compact: true,
+        locale: "zh-CN",
+      }),
       "--",
+    );
+
+    assert.equal(metrics.formatInvalidationLabel("cold_start", "en"), "Cold start");
+    assert.equal(metrics.formatInvalidationLabel("cold_start", "zh-CN"), "首轮冷启");
+    assert.equal(
+      metrics.formatInvalidationLabel("ttl_expired", "en"),
+      "Inferred · Likely TTL expired",
+    );
+    assert.equal(
+      metrics.formatInvalidationLabel("compaction_reset", "zh-CN"),
+      "推断 · 疑似压缩重置",
+    );
+    assert.equal(
+      metrics.formatInvalidationLabel("prefix_changed", "en"),
+      "Inferred · Prefix changed",
     );
   });
 
-  it("validates custom TTL minutes input", () => {
+  it("validates custom TTL minutes input with errorCode", () => {
     assert.deepEqual(metrics.parseTtlMinutesInput("15"), { minutes: 15 });
     assert.deepEqual(metrics.parseTtlMinutesInput("20m"), { minutes: 20 });
     assert.deepEqual(metrics.parseTtlMinutesInput(" 30 分钟 "), { minutes: 30 });
-    assert.ok("error" in metrics.parseTtlMinutesInput(""));
-    assert.ok("error" in metrics.parseTtlMinutesInput("0"));
-    assert.ok("error" in metrics.parseTtlMinutesInput("241"));
-    assert.ok("error" in metrics.parseTtlMinutesInput("12.5"));
+    const emptyErr = metrics.parseTtlMinutesInput("");
+    assert.ok("errorCode" in emptyErr && emptyErr.errorCode === "empty");
+    const zeroErr = metrics.parseTtlMinutesInput("0");
+    assert.ok("errorCode" in zeroErr && zeroErr.errorCode === "out_of_range");
+    const highErr = metrics.parseTtlMinutesInput("241");
+    assert.ok("errorCode" in highErr && highErr.errorCode === "out_of_range");
+    const floatErr = metrics.parseTtlMinutesInput("12.5");
+    assert.ok("errorCode" in floatErr && floatErr.errorCode === "invalid_format");
   });
 });
 
@@ -490,6 +625,7 @@ describe("server/db-reader: degradation & caching", () => {
       ttlMinutes: 15,
     });
     assert.equal(snap.status, "not_found");
+    assert.equal(snap.messageCode, "not_found");
     assert.equal(snap.latestTurn, null);
   });
 
@@ -506,6 +642,7 @@ describe("server/db-reader: degradation & caching", () => {
       ttlMinutes: 15,
     });
     assert.equal(snap1.status, "empty");
+    assert.equal(snap1.messageCode, "missing_steps_table");
 
     const emptyStepsId = "22222222-2222-2222-2222-222222222222";
     const db2 = new DatabaseSync(path.join(dir, `${emptyStepsId}.db`));
@@ -518,6 +655,7 @@ describe("server/db-reader: degradation & caching", () => {
       ttlMinutes: 15,
     });
     assert.equal(snap2.status, "empty");
+    assert.equal(snap2.messageCode, "empty");
   });
 
   it("returns error cleanly for corrupt non-SQLite file", async () => {
@@ -531,6 +669,7 @@ describe("server/db-reader: degradation & caching", () => {
       ttlMinutes: 15,
     });
     assert.equal(snap.status, "error");
+    assert.equal(snap.messageCode, "read_error");
   });
 
   it("falls back to mtime when protobuf timestamps are absent and hits mtime+size cache", async () => {
@@ -649,6 +788,7 @@ describe("server/db-reader: WAL multi-turn fixture & zero-text boundary", () => 
     });
 
     assert.equal(snap.status, "ready");
+    assert.equal(snap.messageCode, null);
     assert.equal(snap.lastCallTimestampSource, "db");
     assert.ok(snap.latestTurn);
     assert.equal(snap.latestTurn.stepIndex, 17);
@@ -675,11 +815,156 @@ describe("server/db-reader: WAL multi-turn fixture & zero-text boundary", () => 
       "lastCallTimestampMs",
       "lastCallTimestampSource",
       "stale",
+      "messageCode",
       "message",
       "checkedAtMs",
     ]);
     for (const k of Object.keys(snap)) {
       assert.ok(allowedTopKeys.has(k), `Unexpected snapshot key: ${k}`);
+    }
+  });
+});
+
+function flattenLocaleLeaves(
+  obj: Record<string, unknown>,
+  prefix = "",
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      for (const [ck, cv] of flattenLocaleLeaves(v as Record<string, unknown>, key)) {
+        out.set(ck, cv);
+      }
+    } else if (typeof v === "string") {
+      out.set(key, v);
+    } else {
+      throw new Error(`Invalid locale value at ${key}`);
+    }
+  }
+  return out;
+}
+
+function extractPlaceholders(text: string): string[] {
+  return [...new Set([...text.matchAll(/\{\{([a-zA-Z0-9_]+)\}\}/g)].map((m) => m[1]!))].sort();
+}
+
+describe("registry readiness & i18n integrity", () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+  it("ships valid OVERVIEW.md and OVERVIEW.zh-CN.md without banned install commands", () => {
+    const banned = [
+      /paseo\s+plugin\s+(?:add|install)/i,
+      /\bnpm\s+install\b/i,
+      /\bnpm\s+i\b/i,
+    ];
+    for (const name of ["OVERVIEW.md", "OVERVIEW.zh-CN.md"]) {
+      const filePath = path.join(rootDir, name);
+      assert.ok(fs.existsSync(filePath), `Missing ${name}`);
+      const content = fs.readFileSync(filePath, "utf8").trim();
+      assert.ok(content.length >= 100, `${name} is too short`);
+      for (const re of banned) {
+        assert.equal(re.test(content), false, `${name} must not match ${re}`);
+      }
+    }
+  });
+
+  it("keeps en and zh-CN locale catalogs in exact key and placeholder parity", () => {
+    const enRaw = JSON.parse(
+      fs.readFileSync(path.join(rootDir, "client/locales/en.json"), "utf8"),
+    ) as Record<string, unknown>;
+    const zhRaw = JSON.parse(
+      fs.readFileSync(path.join(rootDir, "client/locales/zh-CN.json"), "utf8"),
+    ) as Record<string, unknown>;
+    const enLeaves = flattenLocaleLeaves(enRaw);
+    const zhLeaves = flattenLocaleLeaves(zhRaw);
+
+    assert.deepEqual([...enLeaves.keys()].sort(), [...zhLeaves.keys()].sort());
+    for (const [key, enVal] of enLeaves.entries()) {
+      const zhVal = zhLeaves.get(key)!;
+      assert.ok(enVal.trim().length > 0, `Empty en value for ${key}`);
+      assert.ok(zhVal.trim().length > 0, `Empty zh-CN value for ${key}`);
+      assert.deepEqual(
+        extractPlaceholders(zhVal),
+        extractPlaceholders(enVal),
+        `Placeholder mismatch for ${key}`,
+      );
+    }
+  });
+
+  it("has valid manifest metadata, PNG icon, and localized media assets", () => {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(rootDir, "paseo-plugin.json"), "utf8"),
+    ) as {
+      id: string;
+      name: string;
+      description: string;
+      icon?: string;
+      media?: string[];
+      requirements?: { paseo?: string };
+      translations?: Record<string, { name?: string; description?: string; media?: string[] }>;
+    };
+    assert.equal(manifest.id, "paseo-agy-cache-watch");
+    assert.ok(manifest.name.trim().length > 0);
+    assert.ok(manifest.description.trim().length > 0);
+    assert.ok(manifest.requirements?.paseo);
+    assert.ok(manifest.translations?.["zh-CN"]?.name?.trim());
+    assert.ok(manifest.translations?.["zh-CN"]?.description?.trim());
+    assert.ok(manifest.icon);
+    const iconPath = path.join(rootDir, manifest.icon);
+    assert.ok(fs.existsSync(iconPath), `Missing icon at ${iconPath}`);
+    const header = fs.readFileSync(iconPath).subarray(0, 8);
+    assert.equal(header.toString("hex"), "89504e470d0a1a0a");
+
+    assert.ok(Array.isArray(manifest.media) && manifest.media.length >= 1, "Missing default media");
+    assert.ok(
+      Array.isArray(manifest.translations?.["zh-CN"]?.media) &&
+        manifest.translations["zh-CN"].media.length >= 1,
+      "Missing zh-CN media",
+    );
+    for (const rel of [...manifest.media, ...manifest.translations["zh-CN"].media]) {
+      const mediaPath = path.resolve(rootDir, rel);
+      assert.ok(mediaPath.startsWith(rootDir + path.sep), `Media escapes root: ${rel}`);
+      assert.ok(fs.existsSync(mediaPath), `Missing media asset: ${rel}`);
+      const sig = fs.readFileSync(mediaPath).subarray(0, 8).toString("hex");
+      assert.equal(sig, "89504e470d0a1a0a", `Invalid PNG header for ${rel}`);
+    }
+  });
+
+  it("enforces client/server runtime import boundaries and React Native primitives", () => {
+    const clientFiles = [
+      "index.client.tsx",
+      ...fs
+        .readdirSync(path.join(rootDir, "client"))
+        .filter((f) => f.endsWith(".ts") || f.endsWith(".tsx"))
+        .map((f) => path.join("client", f)),
+    ];
+    for (const rel of clientFiles) {
+      const content = fs.readFileSync(path.join(rootDir, rel), "utf8");
+      assert.equal(/["']node:/.test(content), false, `${rel} must not import node: modules`);
+      assert.equal(/\.\.\/server\//.test(content), false, `${rel} must not import server/`);
+      assert.equal(
+        /<(?:div|span|button|input)\b/.test(content),
+        false,
+        `${rel} must not use HTML primitives`,
+      );
+    }
+
+    const serverFiles = [
+      "index.server.ts",
+      ...fs
+        .readdirSync(path.join(rootDir, "server"))
+        .filter((f) => f.endsWith(".ts"))
+        .map((f) => path.join("server", f)),
+    ];
+    for (const rel of serverFiles) {
+      const content = fs.readFileSync(path.join(rootDir, rel), "utf8");
+      assert.equal(
+        /from\s+["'](?:react|react-native)["']/.test(content),
+        false,
+        `${rel} must not import React or React Native`,
+      );
+      assert.equal(/\.\.\/client\//.test(content), false, `${rel} must not import client/`);
     }
   });
 });

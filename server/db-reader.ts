@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  type CacheMessageCode,
   type CacheSnapshot,
   type RawPlannerTurn,
   analyzeSessionTurns,
@@ -129,6 +130,7 @@ function isMissingStepsTableError(err: unknown): boolean {
 function buildEmptySnapshot(
   status: CacheSnapshot["status"],
   sessionId: string | null,
+  messageCode: CacheMessageCode | null,
   message: string | null,
   checkedAtMs: number,
 ): CacheSnapshot {
@@ -141,6 +143,7 @@ function buildEmptySnapshot(
     lastCallTimestampMs: null,
     lastCallTimestampSource: null,
     stale: false,
+    messageCode,
     message,
     checkedAtMs,
   };
@@ -152,13 +155,15 @@ function buildReadySnapshot(
   ttlMinutes: number,
   checkedAtMs: number,
   stale: boolean,
+  messageCode: CacheMessageCode | null,
   message: string | null,
 ): CacheSnapshot {
   if (cached.turns.length === 0) {
     return buildEmptySnapshot(
       "empty",
       sessionId,
-      message ?? "当前会话暂无模型调用记录",
+      messageCode ?? "empty",
+      message ?? "No model calls recorded in this session yet.",
       checkedAtMs,
     );
   }
@@ -179,6 +184,7 @@ function buildReadySnapshot(
     lastCallTimestampMs: analyzed.lastCallTimestampMs,
     lastCallTimestampSource: analyzed.lastCallTimestampSource,
     stale,
+    messageCode,
     message,
     checkedAtMs,
   };
@@ -248,7 +254,8 @@ export async function readSessionCacheSnapshot(params: {
     return buildEmptySnapshot(
       "error",
       null,
-      "会话 ID 格式无效，已跳过读取",
+      "invalid_session_id",
+      "Invalid session ID format; skipped read.",
       checkedAtMs,
     );
   }
@@ -259,7 +266,8 @@ export async function readSessionCacheSnapshot(params: {
     return buildEmptySnapshot(
       "not_found",
       sessionId,
-      "未找到对应会话数据库，等待落盘",
+      "not_found",
+      "Session database not found yet; waiting for flush.",
       checkedAtMs,
     );
   }
@@ -273,7 +281,7 @@ export async function readSessionCacheSnapshot(params: {
   if (!forceRefresh && cached && cached.signature === signature) {
     cacheHits += 1;
     rememberCache(dbPath, cached);
-    return buildReadySnapshot(sessionId, cached, ttlMinutes, checkedAtMs, false, null);
+    return buildReadySnapshot(sessionId, cached, ttlMinutes, checkedAtMs, false, null, null);
   }
 
   const sqlite = await loadNodeSqlite();
@@ -285,13 +293,15 @@ export async function readSessionCacheSnapshot(params: {
         ttlMinutes,
         checkedAtMs,
         true,
-        "当前运行时不支持 node:sqlite，展示上次快照",
+        "sqlite_unavailable_stale",
+        "Runtime lacks node:sqlite support; showing previous snapshot.",
       );
     }
     return buildEmptySnapshot(
       "error",
       sessionId,
-      "当前运行时缺少内置 node:sqlite 支持",
+      "sqlite_unavailable",
+      "Runtime lacks built-in node:sqlite support.",
       checkedAtMs,
     );
   }
@@ -308,7 +318,7 @@ export async function readSessionCacheSnapshot(params: {
         fallbackMtimeMs,
       };
       rememberCache(dbPath, entry);
-      return buildReadySnapshot(sessionId, entry, ttlMinutes, checkedAtMs, false, null);
+      return buildReadySnapshot(sessionId, entry, ttlMinutes, checkedAtMs, false, null, null);
     } catch (err) {
       if (isMissingStepsTableError(err)) {
         const entry: CachedSessionData = {
@@ -321,7 +331,8 @@ export async function readSessionCacheSnapshot(params: {
         return buildEmptySnapshot(
           "empty",
           sessionId,
-          "会话库尚未初始化 steps 表，等待首次模型调用",
+          "missing_steps_table",
+          "Session database has no steps table yet; waiting for first model call.",
           checkedAtMs,
         );
       }
@@ -342,9 +353,10 @@ export async function readSessionCacheSnapshot(params: {
       ttlMinutes,
       checkedAtMs,
       true,
+      busy ? "busy_stale" : "read_error_stale",
       busy
-        ? "会话库正在写入（暂不可读），展示上次缓存快照"
-        : "读取会话库失败，展示上次缓存快照",
+        ? "Session database is busy; showing previous snapshot."
+        : "Failed to read session database; showing previous snapshot.",
     );
   }
 
@@ -352,7 +364,8 @@ export async function readSessionCacheSnapshot(params: {
     return buildEmptySnapshot(
       "busy",
       sessionId,
-      "会话库正在写入，等待落盘后自动重试",
+      "busy",
+      "Session database is busy; waiting to retry automatically.",
       checkedAtMs,
     );
   }
@@ -361,7 +374,8 @@ export async function readSessionCacheSnapshot(params: {
   return buildEmptySnapshot(
     "error",
     sessionId,
-    `会话库暂不可读（${errMsg.slice(0, 80)}）`,
+    "read_error",
+    errMsg.slice(0, 80),
     checkedAtMs,
   );
 }

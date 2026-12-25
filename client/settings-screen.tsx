@@ -2,6 +2,7 @@ import {
   type PluginSurfaceProps,
   useRpc,
   useSettings,
+  useTranslation,
 } from "@getpaseo/plugin/client";
 import {
   Loading,
@@ -27,9 +28,11 @@ import {
   TTL_PRESET_MINUTES,
   parseTtlMinutesInput,
 } from "../shared/metrics";
+import { messages } from "./messages";
 
 export function CacheWatchSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(cacheWatchSettings);
+  const { t } = useTranslation(messages);
   const toast = useToast();
   const queryClient = useQueryClient();
   const fetchDiagnostics = useRpc(getDiagnosticsRpc);
@@ -166,12 +169,12 @@ export function CacheWatchSettingsScreen({ theme, layout }: PluginSurfaceProps) 
 
   if (settings.status === "error") {
     return (
-      <SettingsSection title="AGY 缓存监控">
+      <SettingsSection title={t("settings.sectionTitle")}>
         <SettingsCard>
           <SettingsAction
-            label="加载设置失败"
+            label={t("settings.loadError")}
             hint={settings.error}
-            actionLabel="重试"
+            actionLabel={t("settings.retry")}
             onPress={() => void settings.reload()}
           />
         </SettingsCard>
@@ -181,17 +184,17 @@ export function CacheWatchSettingsScreen({ theme, layout }: PluginSurfaceProps) 
 
   if (settings.status === "invalid") {
     return (
-      <SettingsSection title="AGY 缓存监控">
+      <SettingsSection title={t("settings.sectionTitle")}>
         <SettingsCard>
           <SettingsAction
-            label="设置数据格式无效"
+            label={t("settings.invalidTitle")}
             hint={settings.error}
-            actionLabel="恢复默认"
+            actionLabel={t("settings.resetDefault")}
             disabled={settings.saving}
             onPress={async () => {
               const ok = await settings.reset();
               if (ok) {
-                toast.show("已恢复默认设置", { variant: "success" });
+                toast.show(t("settings.toastReset"), { variant: "success" });
               }
             }}
           />
@@ -216,14 +219,19 @@ export function CacheWatchSettingsScreen({ theme, layout }: PluginSurfaceProps) 
   async function handleApplyTtl() {
     const raw = ttlInputRef.current?.getText() ?? ttlDraft;
     const parsed = parseTtlMinutesInput(raw);
-    if ("error" in parsed) {
-      setTtlError(parsed.error);
+    if ("errorCode" in parsed) {
+      setTtlError(
+        t(`ttlError.${parsed.errorCode}`, {
+          min: MIN_TTL_MINUTES,
+          max: MAX_TTL_MINUTES,
+        }),
+      );
       return;
     }
     setTtlError(null);
     await savePatch(
       { ttlMinutes: parsed.minutes },
-      `参考 TTL 窗口已更新为 ${parsed.minutes} 分钟`,
+      t("settings.toastTtlUpdated", { minutes: parsed.minutes }),
     );
   }
 
@@ -231,7 +239,7 @@ export function CacheWatchSettingsScreen({ theme, layout }: PluginSurfaceProps) 
     const raw = (dirInputRef.current?.getText() ?? dirDraft).trim();
     await savePatch(
       { conversationsDir: raw },
-      raw ? "已更新会话数据目录覆盖" : "已恢复默认会话数据目录",
+      raw ? t("settings.toastDirUpdated") : t("settings.toastDirReset"),
     );
   }
 
@@ -241,15 +249,17 @@ export function CacheWatchSettingsScreen({ theme, layout }: PluginSurfaceProps) 
     <View style={styles.root}>
       {settings.saveError ? (
         <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>保存失败：{settings.saveError}</Text>
+          <Text style={styles.errorText}>
+            {t("settings.saveFailed", { error: settings.saveError })}
+          </Text>
         </View>
       ) : null}
 
-      <SettingsSection title="TTL 参考窗口（本地估算）">
+      <SettingsSection title={t("settings.ttlSection")}>
         <SettingsCard>
           <SettingsRow
-            label="快捷预设"
-            hint="服务端通常不下发精确过期时间戳，倒计时按所选参考窗口本地估算（默认 15 分钟）。"
+            label={t("settings.presetsLabel")}
+            hint={t("settings.presetsHint")}
           >
             <View style={styles.chipsWrap}>
               {TTL_PRESET_MINUTES.map((preset) => {
@@ -262,7 +272,7 @@ export function CacheWatchSettingsScreen({ theme, layout }: PluginSurfaceProps) 
                     onPress={() =>
                       void savePatch(
                         { ttlMinutes: preset },
-                        `参考 TTL 已设为 ${preset} 分钟`,
+                        t("settings.toastTtlUpdated", { minutes: preset }),
                       )
                     }
                     style={styles.chip(selected, settings.saving)}
@@ -276,8 +286,11 @@ export function CacheWatchSettingsScreen({ theme, layout }: PluginSurfaceProps) 
 
           <SettingsInput
             ref={ttlInputRef}
-            label="自定义分钟数"
-            hint={`支持 ${MIN_TTL_MINUTES}–${MAX_TTL_MINUTES} 的整数分钟（如 15 或 20m）。`}
+            label={t("settings.customMinutesLabel")}
+            hint={t("settings.customMinutesHint", {
+              min: MIN_TTL_MINUTES,
+              max: MAX_TTL_MINUTES,
+            })}
             placeholder="15"
             initialValue={String(values.ttlMinutes)}
             error={ttlError}
@@ -294,36 +307,36 @@ export function CacheWatchSettingsScreen({ theme, layout }: PluginSurfaceProps) 
                 onPress={() => void handleApplyTtl()}
                 style={styles.primaryBtn(settings.saving)}
               >
-                <Text style={styles.primaryBtnText}>应用</Text>
+                <Text style={styles.primaryBtnText}>{t("settings.apply")}</Text>
               </Pressable>
             </View>
           </SettingsInput>
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="底栏胶囊显示">
+      <SettingsSection title={t("settings.pillSection")}>
         <SettingsCard>
           <SettingsSwitch
-            label="精简模式"
-            hint="开启后省略“缓存”前缀（如 95% · ~12m40s）；关闭显示标准文案（如 缓存 95% · ~12m 或 超时 3m）。"
+            label={t("settings.compactLabel")}
+            hint={t("settings.compactHint")}
             value={values.compactPill}
             disabled={settings.saving}
             onValueChange={(next) =>
               void savePatch(
                 { compactPill: next },
-                next ? "已开启精简模式" : "已恢复标准模式",
+                next ? t("settings.toastCompactOn") : t("settings.toastCompactOff"),
               )
             }
           />
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="会话数据目录">
+      <SettingsSection title={t("settings.dirSection")}>
         <SettingsCard>
           <SettingsInput
             ref={dirInputRef}
-            label="自定义会话目录覆盖"
-            hint="留空时默认读取 ~/.gemini/antigravity-cli/conversations（仅严格只读打开 .db 文件）。"
+            label={t("settings.dirLabel")}
+            hint={t("settings.dirHint")}
             placeholder={diag?.defaultConversationsDir ?? "~/.gemini/antigravity-cli/conversations"}
             initialValue={values.conversationsDir}
             disabled={settings.saving}
@@ -336,11 +349,11 @@ export function CacheWatchSettingsScreen({ theme, layout }: PluginSurfaceProps) 
                 onPress={() => {
                   dirInputRef.current?.replaceText("");
                   setDirDraft("");
-                  void savePatch({ conversationsDir: "" }, "已恢复默认会话目录");
+                  void savePatch({ conversationsDir: "" }, t("settings.toastDirReset"));
                 }}
                 style={styles.secondaryBtn(settings.saving || !values.conversationsDir)}
               >
-                <Text style={styles.secondaryBtnText}>恢复默认</Text>
+                <Text style={styles.secondaryBtnText}>{t("settings.restoreDefault")}</Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -348,48 +361,56 @@ export function CacheWatchSettingsScreen({ theme, layout }: PluginSurfaceProps) 
                 onPress={() => void handleApplyDir()}
                 style={styles.primaryBtn(settings.saving)}
               >
-                <Text style={styles.primaryBtnText}>应用</Text>
+                <Text style={styles.primaryBtnText}>{t("settings.apply")}</Text>
               </Pressable>
             </View>
           </SettingsInput>
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="只读运行诊断">
+      <SettingsSection title={t("settings.diagSection")}>
         <SettingsCard>
-          <SettingsRow label="生效目录" hint={diag?.effectiveConversationsDir ?? "读取中…"}>
+          <SettingsRow
+            label={t("settings.effectiveDirLabel")}
+            hint={diag?.effectiveConversationsDir ?? t("settings.loading")}
+          >
             <Text style={styles.statusText(Boolean(diag?.dirExists))}>
-              {diag ? (diag.dirExists ? "目录存在" : "目录不存在") : "检查中"}
+              {diag
+                ? diag.dirExists
+                  ? t("settings.dirExists")
+                  : t("settings.dirMissing")
+                : t("settings.checking")}
             </Text>
           </SettingsRow>
-          <SettingsRow label="SQLite 只读驱动" hint={`Paseo 子进程 Node ${diag?.nodeVersion ?? "--"}`}>
+          <SettingsRow
+            label={t("settings.sqliteDriverLabel")}
+            hint={t("settings.sqliteDriverHint", { version: diag?.nodeVersion ?? "--" })}
+          >
             <Text style={styles.statusText(Boolean(diag?.sqliteAvailable))}>
-              {diag ? (diag.sqliteAvailable ? "node:sqlite 可用" : "不可用") : "检查中"}
+              {diag
+                ? diag.sqliteAvailable
+                  ? t("settings.sqliteAvailable")
+                  : t("settings.sqliteUnavailable")
+                : t("settings.checking")}
             </Text>
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="指标口径与隐私说明">
+      <SettingsSection title={t("settings.notesSection")}>
         <SettingsCard>
           <View style={styles.noteCard}>
             <View style={{ gap: 3 }}>
-              <Text style={styles.noteTitle}>命中率公式（真实读取）</Text>
-              <Text style={styles.noteBody}>
-                Antigravity 记录的 input_tokens 不包含 cache_read_tokens，因此命中率按 cache_read_tokens / (input_tokens + cache_read_tokens) 计算。暖命中率排除会话首轮冷启后按加权和计算。
-              </Text>
+              <Text style={styles.noteTitle}>{t("settings.formulaNoteTitle")}</Text>
+              <Text style={styles.noteBody}>{t("settings.formulaNoteBody")}</Text>
             </View>
             <View style={{ gap: 3 }}>
-              <Text style={styles.noteTitle}>TTL 倒计时与异常标签（本地估算/推断）</Text>
-              <Text style={styles.noteBody}>
-                服务端通常不下发精确缓存过期时间戳，倒计时为“参考窗口 - 已闲置时长”的本地估算；最近轮次趋势中的“疑似超时冷启 / 疑似压缩重置 / 前缀变更/重算”标签为基于时间间隔、压缩边界与命中率骤降的事后推断。
-              </Text>
+              <Text style={styles.noteTitle}>{t("settings.ttlNoteTitle")}</Text>
+              <Text style={styles.noteBody}>{t("settings.ttlNoteBody")}</Text>
             </View>
             <View style={{ gap: 3 }}>
-              <Text style={styles.noteTitle}>严格只读与零正文读取</Text>
-              <Text style={styles.noteBody}>
-                插件仅以 SQLite readOnly 模式读取 steps 表的 step_type 与 metadata 数值字段（时间戳与 token 计数字段），不解析或展示对话正文，不修改数据库或任何文件，不联网上报。
-              </Text>
+              <Text style={styles.noteTitle}>{t("settings.privacyNoteTitle")}</Text>
+              <Text style={styles.noteBody}>{t("settings.privacyNoteBody")}</Text>
             </View>
           </View>
         </SettingsCard>

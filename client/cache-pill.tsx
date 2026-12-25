@@ -4,6 +4,7 @@ import {
   useAgent,
   useRpc,
   useSettings,
+  useTranslation,
 } from "@getpaseo/plugin/client";
 import {
   ComposerPill,
@@ -25,6 +26,8 @@ import {
   type CacheSnapshot,
   DEFAULT_TTL_MINUTES,
   type InvalidationCode,
+  MAX_TTL_MINUTES,
+  MIN_TTL_MINUTES,
   TTL_PRESET_MINUTES,
   type TtlEstimate,
   type TtlState,
@@ -36,6 +39,7 @@ import {
   formatTokensShort,
   parseTtlMinutesInput,
 } from "../shared/metrics";
+import { messages } from "./messages";
 
 const DEFAULT_SETTINGS: CacheWatchSettingsValues = {
   ttlMinutes: DEFAULT_TTL_MINUTES,
@@ -61,17 +65,33 @@ function resolveTtlColor(
   }
 }
 
-function resolveTtlStateText(state: TtlState): string {
+type TranslateFn = ReturnType<typeof useTranslation<typeof messages>>["t"];
+
+function resolveTtlStateText(state: TtlState, t: TranslateFn): string {
   switch (state) {
     case "warm":
-      return "温热";
+      return t("ttlState.warm");
     case "warning":
-      return "即将过期";
+      return t("ttlState.warning");
     case "expired":
-      return "已过参考窗口";
+      return t("ttlState.expired");
     default:
-      return "暂无时间戳";
+      return t("ttlState.unknown");
   }
+}
+
+function resolveSnapshotMessage(
+  snapshot: CacheSnapshot | undefined,
+  t: TranslateFn,
+): string | null {
+  if (!snapshot) return null;
+  if (snapshot.messageCode === "read_error") {
+    return t("statusMessage.read_error", { detail: snapshot.message ?? "" });
+  }
+  if (snapshot.messageCode) {
+    return t(`statusMessage.${snapshot.messageCode}`);
+  }
+  return snapshot.message;
 }
 
 function resolveInvalidationColor(
@@ -106,29 +126,41 @@ function buildPillTooltip(params: {
   snapshot: CacheSnapshot | undefined;
   ttl: TtlEstimate;
   ttlMinutes: number;
+  t: TranslateFn;
 }): string {
-  const { snapshot, ttl, ttlMinutes } = params;
-  if (!snapshot) return "AGY 缓存监控（加载中…）";
+  const { snapshot, ttl, ttlMinutes, t } = params;
+  if (!snapshot) return t("tooltip.loading");
   if (!snapshot.latestTurn) {
-    return snapshot.message ?? "AGY 缓存监控：当前会话暂无调用记录";
+    return resolveSnapshotMessage(snapshot, t) ?? t("tooltip.emptyFallback");
   }
   const hit = formatPercent(snapshot.latestTurn.hitRate, 1);
-  const parts = [`AGY 缓存命中率 ${hit}`];
+  const parts = [t("tooltip.hitRate", { hit })];
   if (ttl.idleMs !== null) {
     const src = snapshot.lastCallTimestampSource === "mtime" ? " (mtime)" : "";
-    parts.push(`闲置 ${formatDurationClock(ttl.idleMs, { includeSecondsAlways: true })}${src}`);
+    parts.push(
+      t("tooltip.idle", {
+        duration: formatDurationClock(ttl.idleMs, { includeSecondsAlways: true }),
+        source: src,
+      }),
+    );
   }
   if (ttl.state === "expired") {
     parts.push(
-      `估算已超时 ${formatDurationClock(ttl.overdueMs, { includeSecondsAlways: true })}（参考 ${ttlMinutes}m）`,
+      t("tooltip.overdue", {
+        duration: formatDurationClock(ttl.overdueMs, { includeSecondsAlways: true }),
+        minutes: ttlMinutes,
+      }),
     );
   } else if (ttl.state === "warm" || ttl.state === "warning") {
     parts.push(
-      `估算剩余 ~${formatDurationClock(ttl.remainingMs ?? 0, { includeSecondsAlways: true })}（参考 ${ttlMinutes}m）`,
+      t("tooltip.remaining", {
+        duration: formatDurationClock(ttl.remainingMs ?? 0, { includeSecondsAlways: true }),
+        minutes: ttlMinutes,
+      }),
     );
   }
   if (snapshot.stale) {
-    parts.push("数据可能陈旧");
+    parts.push(t("tooltip.stale"));
   }
   return parts.join(" · ");
 }
@@ -165,6 +197,7 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
     close,
   }: PluginComposerPillPopoverProps) {
     const toast = useToast();
+    const { t, locale } = useTranslation(messages);
     const queryClient = useQueryClient();
     const settings = useSettings(cacheWatchSettings);
     const settingsValues = settings.status === "ready" ? settings.values : DEFAULT_SETTINGS;
@@ -220,7 +253,8 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
     );
 
     const ttlColor = resolveTtlColor(ttl.state, theme.colors);
-    const ttlStateText = resolveTtlStateText(ttl.state);
+    const ttlStateText = resolveTtlStateText(ttl.state, t);
+    const resolvedMessage = resolveSnapshotMessage(snapshot, t);
 
     const handleManualRefresh = useCallback(async () => {
       if (!agentId || isManualRefreshing) return;
@@ -248,21 +282,26 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
           settings.revision,
         );
         if (ok) {
-          toast.show(`参考 TTL 已设为 ${nextMinutes}m`, { variant: "success" });
+          toast.show(t("popover.toastTtlSaved", { minutes: nextMinutes }), { variant: "success" });
         }
       },
-      [settings, toast],
+      [settings, toast, t],
     );
 
     const handleApplyCustomTtl = useCallback(async () => {
       const parsed = parseTtlMinutesInput(customTtlInput);
-      if ("error" in parsed) {
-        setCustomTtlError(parsed.error);
+      if ("errorCode" in parsed) {
+        setCustomTtlError(
+          t(`ttlError.${parsed.errorCode}`, {
+            min: MIN_TTL_MINUTES,
+            max: MAX_TTL_MINUTES,
+          }),
+        );
         return;
       }
       setCustomTtlError(null);
       await handleSaveTtlMinutes(parsed.minutes);
-    }, [customTtlInput, handleSaveTtlMinutes]);
+    }, [customTtlInput, handleSaveTtlMinutes, t]);
 
     const fontSm = theme.fontSize?.sm ?? 12;
     const fontBase = theme.fontSize?.base ?? 14;
@@ -532,12 +571,12 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
         <View style={styles.header}>
           <View style={styles.headerTitleRow}>
             <Icon name="Database" size={15} color={ttlColor} />
-            <Text style={styles.headerTitle}>Antigravity 缓存监控</Text>
+            <Text style={styles.headerTitle}>{t("popover.headerTitle")}</Text>
           </View>
           <View style={styles.headerActions}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="手动刷新缓存指标"
+              accessibilityLabel={t("popover.refreshLabel")}
               disabled={isManualRefreshing || !agentId}
               onPress={() => void handleManualRefresh()}
               style={styles.iconBtn}
@@ -553,7 +592,7 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
             {onOpenSettings ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="打开缓存监控设置"
+                accessibilityLabel={t("popover.openSettingsLabel")}
                 onPress={() => {
                   close();
                   onOpenSettings();
@@ -565,7 +604,7 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
             ) : null}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="关闭弹窗"
+              accessibilityLabel={t("popover.closeLabel")}
               onPress={close}
               style={styles.iconBtn}
             >
@@ -582,12 +621,14 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
           {query.isError ? (
             <View style={styles.banner(theme.colors.statusDanger)}>
               <Text style={styles.bannerText(theme.colors.statusDanger)}>
-                读取失败：{query.error instanceof Error ? query.error.message : String(query.error)}
+                {t("popover.loadError", {
+                  error: query.error instanceof Error ? query.error.message : String(query.error),
+                })}
               </Text>
             </View>
           ) : null}
 
-          {snapshot && snapshot.message && (snapshot.stale || snapshot.status === "busy" || snapshot.status === "error") ? (
+          {snapshot && resolvedMessage && (snapshot.stale || snapshot.status === "busy" || snapshot.status === "error") ? (
             <View
               style={styles.banner(
                 snapshot.status === "error"
@@ -602,7 +643,7 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
                     : theme.colors.statusWarning,
                 )}
               >
-                {snapshot.message}
+                {resolvedMessage}
               </Text>
             </View>
           ) : null}
@@ -614,10 +655,9 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
             snapshot.status === "empty") ? (
             <View style={styles.card}>
               <View style={styles.emptyWrap}>
-                <Text style={styles.emptyTitle}>等待会话数据落盘</Text>
+                <Text style={styles.emptyTitle}>{t("popover.emptyTitle")}</Text>
                 <Text style={styles.emptyBody}>
-                  {snapshot.message ??
-                    "当前会话尚未落盘或暂无模型调用记录，发送消息后自动更新。"}
+                  {resolvedMessage ?? t("popover.emptyBody")}
                 </Text>
               </View>
             </View>
@@ -627,17 +667,20 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
           {snapshot && latest ? (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
-                <Text style={styles.cardTitle}>缓存保活状态</Text>
+                <Text style={styles.cardTitle}>{t("popover.keepaliveTitle")}</Text>
                 <View style={styles.badge(ttlColor)}>
-                  <Text style={styles.badgeText(ttlColor)}>本地估算 · {ttlStateText}</Text>
+                  <Text style={styles.badgeText(ttlColor)}>
+                    {t("popover.estimateBadge", { state: ttlStateText })}
+                  </Text>
                 </View>
               </View>
 
               <View style={styles.twoCol}>
                 <View style={styles.statBox}>
                   <Text style={styles.statLabel}>
-                    已闲置
-                    {snapshot.lastCallTimestampSource === "mtime" ? " (mtime)" : " (表内时间)"}
+                    {snapshot.lastCallTimestampSource === "mtime"
+                      ? t("popover.idleLabelMtime")
+                      : t("popover.idleLabelDb")}
                   </Text>
                   <Text style={styles.statValue(theme.colors.foreground, true)}>
                     {ttl.idleMs !== null
@@ -645,23 +688,29 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
                       : "--"}
                   </Text>
                   <Text style={styles.statSub}>
-                    上次调用 {formatClockTime(snapshot.lastCallTimestampMs)}
+                    {t("popover.lastCallAt", {
+                      time: formatClockTime(snapshot.lastCallTimestampMs),
+                    })}
                   </Text>
                 </View>
 
                 <View style={styles.statBox}>
                   <Text style={styles.statLabel}>
-                    {ttl.state === "expired" ? "已超参考窗口（估算）" : "估算缓存剩余"}
+                    {ttl.state === "expired"
+                      ? t("popover.overdueTitle")
+                      : t("popover.remainingTitle")}
                   </Text>
                   <Text style={styles.statValue(ttlColor, true)}>
                     {ttl.state === "expired"
-                      ? `超时 ${formatDurationClock(ttl.overdueMs, { includeSecondsAlways: true })}`
+                      ? t("popover.overdueValue", {
+                          duration: formatDurationClock(ttl.overdueMs, { includeSecondsAlways: true }),
+                        })
                       : ttl.state === "warm" || ttl.state === "warning"
                         ? `~${formatDurationClock(ttl.remainingMs ?? 0, { includeSecondsAlways: true })}`
                         : "--"}
                   </Text>
                   <Text style={styles.statSub}>
-                    参考窗口 {settingsValues.ttlMinutes}m
+                    {t("popover.refWindow", { minutes: settingsValues.ttlMinutes })}
                   </Text>
                 </View>
               </View>
@@ -676,7 +725,7 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
               </View>
 
               <Text style={styles.footnote}>
-                注：服务端通常不下发精确缓存过期时间戳，倒计时按参考窗口本地估算。
+                {t("popover.ttlFootnote")}
               </Text>
 
               <View style={styles.ttlRow}>
@@ -688,7 +737,7 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
                       <Pressable
                         key={preset}
                         accessibilityRole="button"
-                        accessibilityLabel={`切换参考 TTL 为 ${preset} 分钟`}
+                        accessibilityLabel={t("popover.presetTtlLabel", { minutes: preset })}
                         disabled={disabled}
                         onPress={() => void handleSaveTtlMinutes(preset)}
                         style={styles.chip(selected, disabled)}
@@ -701,7 +750,7 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
 
                 <View style={styles.customRow}>
                   <TextInput
-                    accessibilityLabel="自定义 TTL 分钟数"
+                    accessibilityLabel={t("popover.customTtlInputLabel")}
                     keyboardType="number-pad"
                     editable={settings.status === "ready" && !settings.saving}
                     value={customTtlInput}
@@ -709,18 +758,18 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
                       setCustomTtlInput(text);
                       if (customTtlError) setCustomTtlError(null);
                     }}
-                    placeholder="分钟"
+                    placeholder={t("popover.minutesPlaceholder")}
                     placeholderTextColor={theme.colors.foregroundMuted}
                     style={styles.customInput}
                   />
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="应用自定义 TTL 分钟数"
+                    accessibilityLabel={t("popover.applyCustomTtlLabel")}
                     disabled={settings.status !== "ready" || settings.saving}
                     onPress={() => void handleApplyCustomTtl()}
                     style={styles.applyBtn(settings.status !== "ready" || settings.saving)}
                   >
-                    <Text style={styles.applyBtnText}>应用</Text>
+                    <Text style={styles.applyBtnText}>{t("popover.apply")}</Text>
                   </Pressable>
                 </View>
               </View>
@@ -733,15 +782,17 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
           {latest ? (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
-                <Text style={styles.cardTitle}>上一轮请求</Text>
+                <Text style={styles.cardTitle}>{t("popover.latestTitle")}</Text>
                 <View style={styles.badge(theme.colors.border)}>
-                  <Text style={styles.badgeText(theme.colors.foregroundMuted)}>真实读取</Text>
+                  <Text style={styles.badgeText(theme.colors.foregroundMuted)}>
+                    {t("popover.realReadBadge")}
+                  </Text>
                 </View>
               </View>
 
               <View style={styles.twoCol}>
                 <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>缓存读取 (cache_read)</Text>
+                  <Text style={styles.statLabel}>{t("popover.cacheReadLabel")}</Text>
                   <Text style={styles.statValue(theme.colors.foreground)}>
                     {formatTokensShort(latest.cacheReadTokens)}
                   </Text>
@@ -750,7 +801,7 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
                   </Text>
                 </View>
                 <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>未命中输入 (input)</Text>
+                  <Text style={styles.statLabel}>{t("popover.uncachedInputLabel")}</Text>
                   <Text style={styles.statValue(theme.colors.foreground)}>
                     {formatTokensShort(latest.inputTokens)}
                   </Text>
@@ -762,7 +813,7 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
 
               <View style={styles.twoCol}>
                 <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>输出 (output)</Text>
+                  <Text style={styles.statLabel}>{t("popover.outputLabel")}</Text>
                   <Text style={styles.statValue(theme.colors.foreground)}>
                     {formatTokensShort(latest.outputTokens)}
                   </Text>
@@ -771,7 +822,7 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
                   </Text>
                 </View>
                 <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>缓存命中率</Text>
+                  <Text style={styles.statLabel}>{t("popover.hitRateLabel")}</Text>
                   <Text style={styles.statValue(theme.colors.accent)}>
                     {formatPercent(latest.hitRate, 1)}
                   </Text>
@@ -782,7 +833,7 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
               </View>
 
               <Text style={[styles.footnote, { textAlign: "right" }]}>
-                口径：cache_read / (input + cache_read)
+                {t("popover.formulaFootnote")}
               </Text>
             </View>
           ) : null}
@@ -791,17 +842,17 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
           {summary ? (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
-                <Text style={styles.cardTitle}>当前会话汇总</Text>
+                <Text style={styles.cardTitle}>{t("popover.summaryTitle")}</Text>
                 <View style={styles.badge(theme.colors.border)}>
                   <Text style={styles.badgeText(theme.colors.foregroundMuted)}>
-                    真实读取 · 共 {summary.totalTurns} 轮
+                    {t("popover.summaryBadge", { turns: summary.totalTurns })}
                   </Text>
                 </View>
               </View>
 
               <View style={styles.twoCol}>
                 <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>累计缓存读取</Text>
+                  <Text style={styles.statLabel}>{t("popover.totalCacheRead")}</Text>
                   <Text style={styles.statValue(theme.colors.foreground)}>
                     {formatTokensShort(summary.totalCacheReadTokens)}
                   </Text>
@@ -810,7 +861,7 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
                   </Text>
                 </View>
                 <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>累计新输入</Text>
+                  <Text style={styles.statLabel}>{t("popover.totalNewInput")}</Text>
                   <Text style={styles.statValue(theme.colors.foreground)}>
                     {formatTokensShort(summary.totalInputTokens)}
                   </Text>
@@ -822,19 +873,21 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
 
               <View style={styles.twoCol}>
                 <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>总命中率</Text>
+                  <Text style={styles.statLabel}>{t("popover.overallHitRate")}</Text>
                   <Text style={styles.statValue(theme.colors.foreground)}>
                     {formatPercent(summary.overallHitRate, 1)}
                   </Text>
-                  <Text style={styles.statSub}>含首轮冷启</Text>
+                  <Text style={styles.statSub}>{t("popover.includesColdStart")}</Text>
                 </View>
                 <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>暖命中率（排除首轮）</Text>
+                  <Text style={styles.statLabel}>{t("popover.warmHitRate")}</Text>
                   <Text style={styles.statValue(theme.colors.accent)}>
                     {formatPercent(summary.warmHitRate, 1)}
                   </Text>
                   <Text style={styles.statSub}>
-                    {summary.warmTurns > 0 ? `后 ${summary.warmTurns} 轮` : "需至少 2 轮"}
+                    {summary.warmTurns > 0
+                      ? t("popover.warmTurnsCount", { turns: summary.warmTurns })
+                      : t("popover.needsTwoTurns")}
                   </Text>
                 </View>
               </View>
@@ -845,13 +898,15 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
           {recentTurns.length > 0 ? (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
-                <Text style={styles.cardTitle}>最近轮次趋势（最近 {recentTurns.length} 轮）</Text>
-                <Text style={styles.footnote}>异常标签为事后推断</Text>
+                <Text style={styles.cardTitle}>
+                  {t("popover.recentTitle", { count: recentTurns.length })}
+                </Text>
+                <Text style={styles.footnote}>{t("popover.recentFootnote")}</Text>
               </View>
 
               <View>
                 {recentTurns.map((turn, idx) => {
-                  const invLabel = formatInvalidationLabel(turn.invalidation);
+                  const invLabel = formatInvalidationLabel(turn.invalidation, locale);
                   const invColor = turn.invalidation
                     ? resolveInvalidationColor(turn.invalidation, theme.colors)
                     : theme.colors.foregroundMuted;
@@ -867,7 +922,7 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
                             {turn.timestampSource === "mtime" ? " (mtime)" : ""}
                           </Text>
                           <Text style={styles.turnHit}>
-                            命中 {Math.round(turn.hitRate * 100)}%
+                            {t("popover.turnHit", { pct: Math.round(turn.hitRate * 100) })}
                           </Text>
                         </View>
                         {invLabel ? (
@@ -877,11 +932,15 @@ function createCacheWatchPopover(onOpenSettings?: () => void) {
                         ) : null}
                       </View>
                       <Text style={styles.turnSub}>
-                        缓存 {formatTokensShort(turn.cacheReadTokens)} · 新输入{" "}
-                        {formatTokensShort(turn.inputTokens)} · 输出{" "}
-                        {formatTokensShort(turn.outputTokens)}
+                        {t("popover.turnStats", {
+                          cache: formatTokensShort(turn.cacheReadTokens),
+                          input: formatTokensShort(turn.inputTokens),
+                          output: formatTokensShort(turn.outputTokens),
+                        })}
                         {turn.gapFromPrevMs !== null && turn.gapFromPrevMs >= 60_000
-                          ? ` · 间隔 ${formatDurationClock(turn.gapFromPrevMs)}`
+                          ? ` · ${t("popover.turnGap", {
+                              duration: formatDurationClock(turn.gapFromPrevMs),
+                            })}`
                           : ""}
                       </Text>
                     </View>
@@ -910,6 +969,7 @@ export function createCacheWatchPill(onOpenSettings?: () => void) {
       lastActivityAt: a.lastActivityAt,
     }));
     const settings = useSettings(cacheWatchSettings);
+    const { t, locale } = useTranslation(messages);
     const settingsValues = settings.status === "ready" ? settings.values : DEFAULT_SETTINGS;
     const fetchSnapshot = useRpc(getCacheSnapshotRpc);
 
@@ -976,12 +1036,14 @@ export function createCacheWatchPill(onOpenSettings?: () => void) {
       hitRate: query.data?.latestTurn?.hitRate ?? null,
       ttl,
       compact: settingsValues.compactPill,
+      locale,
     });
 
     const tooltip = buildPillTooltip({
       snapshot: query.data,
       ttl,
       ttlMinutes: settingsValues.ttlMinutes,
+      t,
     });
 
     return (
